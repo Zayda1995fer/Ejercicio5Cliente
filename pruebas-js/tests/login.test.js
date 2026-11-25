@@ -55,7 +55,7 @@ describe('Login (login.js)', () => {
 
   test('AUT-E02 Formulario: con datos válidos la validación permite enviar la petición a /verificarLogin', () => {
     const ajax = jest.spyOn($, 'ajax').mockImplementation(() => {});
-    escribir('ana22533@cbtis75.edu.mx', '0722');
+    escribir('persona1@ejemplo.test', '0722');
 
     window.validarLogin();
 
@@ -64,7 +64,7 @@ describe('Login (login.js)', () => {
     expect(peticion.url).toBe('/verificarLogin');
     expect(peticion.type).toBe('POST');
     expect(JSON.parse(peticion.data)).toEqual({
-      correo_electronico: 'ana22533@cbtis75.edu.mx',
+      correo_electronico: 'persona1@ejemplo.test',
       contrasena: '0722',
     });
     expect(avisoMostrado()).toBeNull();
@@ -73,7 +73,7 @@ describe('Login (login.js)', () => {
   test('AUT-E05 Servicio de login: respuesta válida del backend guarda el usuario en la sesión', () => {
     const usuario = { id_usuario: 131, nombre: 'Ana Paola Ramírez Vázquez', rol: 'Estudiante' };
     jest.spyOn($, 'ajax').mockImplementation((opciones) => opciones.success(usuario));
-    escribir('ana22533@cbtis75.edu.mx', '0722');
+    escribir('persona1@ejemplo.test', '0722');
 
     window.validarLogin();
 
@@ -94,7 +94,7 @@ describe('Login (login.js)', () => {
     expect(avisoMostrado()).toBe('alerta3'); // "Ingrese una direccion de correo electronico válida"
 
     window.bootstrap.Toast.mockClear();
-    escribir('ana22533@cbtis75.edu.mx', '');
+    escribir('persona1@ejemplo.test', '');
     window.validarLogin();
     expect(avisoMostrado()).toBe('alerta4'); // "Ingrese una contraseña"
 
@@ -116,7 +116,7 @@ describe('Login (login.js)', () => {
   test('AUT-F03Vista: el usuario no existe (backend responde nombre "000") y la interfaz lo informa', () => {
     jest.spyOn($, 'ajax').mockImplementation((opciones) =>
       opciones.success({ id_usuario: null, nombre: '000' }));
-    escribir('noexiste@cbtis75.edu.mx', 'incorrecta');
+    escribir('persona2@ejemplo.test', 'incorrecta');
 
     window.validarLogin();
 
@@ -133,7 +133,7 @@ describe('Login (login.js)', () => {
         opciones.error({ status: 500, statusText: 'Internal Server Error' });
       }
     });
-    escribir('prueba.api@cbtis75.edu.mx', 'Prueba123');
+    escribir('persona3@ejemplo.test', 'Prueba123');
 
     window.validarLogin();
 
