@@ -1,0 +1,133 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// PROYECTO INTEGRADOR · Pipeline DevOps del FRONTEND (repo Ejercicio5Cliente)
+//   CI: pruebas JUnit + JaCoCo, Jest -> SonarCloud -> Semgrep (SAST) -> Trivy
+//   Si todo pasa, dispara el despliegue en el job del backend (ejercicio5-devops),
+//   que es donde vive la infraestructura (Terraform) del sistema.
+// Job "ejercicio5cliente-ci" del Jenkins de Docker (puerto 8085), creado por Ansible + JCasC.
+// El Jenkinsfile de la Practica 3 sigue intacto para el Jenkins de Windows (8080).
+// ═══════════════════════════════════════════════════════════════════════════
+
+def enContenedor(String imagen, String comando, String extra = '') {
+    sh "docker run --rm --volumes-from jenkins -w \"${env.WORKSPACE}\" ${extra} ${imagen} ${comando}"
+}
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        timeout(time: 45, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '15'))
+    }
+
+    parameters {
+        booleanParam(name: 'DESPLEGAR', defaultValue: true, description: 'Disparar el despliegue en Render (job ejercicio5-devops) si todo pasa')
+        booleanParam(name: 'SONAR_BLOQUEANTE', defaultValue: true, description: 'Detener el pipeline si falla el Quality Gate de SonarCloud')
+    }
+
+    environment {
+        REPORTES = 'reportes'
+        JOB_DESPLIEGUE = 'ejercicio5-devops'
+    }
+
+    stages {
+        stage('Preparar') {
+            steps {
+                sh 'mkdir -p "$REPORTES"'
+                sh 'java -version && mvn -v && docker version --format "Docker {{.Server.Version}}"'
+                sh 'git log -1 --format="Frontend: commit %h - %s (%an, %ad)" > "$REPORTES/commit.txt" && cat "$REPORTES/commit.txt"'
+            }
+        }
+
+        stage('Compilar, probar y cobertura') {
+            parallel {
+                stage('Java (JUnit + JaCoCo)') {
+                    steps { sh 'mvn -B verify' }
+                }
+                stage('JavaScript (Jest)') {
+                    steps {
+                        enContenedor('node:22-alpine',
+                            'sh -c "cd pruebas-js && npm ci --no-audit --no-fund && npx jest --ci --coverage"')
+                    }
+                }
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: 'target/surefire-reports/*.xml'
+                    recordCoverage(tools: [[parser: 'JACOCO', pattern: 'target/site/jacoco/jacoco.xml']],
+                                   id: 'jacoco', name: 'Cobertura JaCoCo', sourceCodeRetention: 'EVERY_BUILD')
+                    publishHTML(target: [reportName: 'JaCoCo Cliente', reportDir: 'target/site/jacoco', reportFiles: 'index.html',
+                                         keepAll: true, allowMissing: true, alwaysLinkToLastBuild: true])
+                    publishHTML(target: [reportName: 'Cobertura Jest', reportDir: 'pruebas-js/coverage/lcov-report', reportFiles: 'index.html',
+                                         keepAll: true, allowMissing: true, alwaysLinkToLastBuild: true])
+                }
+            }
+        }
+
+        stage('Calidad (SonarCloud)') {
+            steps {
+                withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
+                    script {
+                        int rc = sh(returnStatus: true, script: '''
+                            docker run --rm --volumes-from jenkins -w "$WORKSPACE" -e SONAR_TOKEN \
+                              sonarsource/sonar-scanner-cli:11 sonar-scanner \
+                              -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=300 \
+                              -Dsonar.scm.revision=$GIT_COMMIT
+                        ''')
+                        if (rc != 0) {
+                            if (params.SONAR_BLOQUEANTE) { error('El Quality Gate de SonarCloud no se cumplio') }
+                            unstable('Quality Gate de SonarCloud no cumplido (no bloqueante)')
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Seguridad') {
+            parallel {
+                stage('SAST (Semgrep)') {
+                    steps {
+                        enContenedor('semgrep/semgrep:1.95.0',
+                            "semgrep scan --metrics=off --config p/java --config p/owasp-top-ten --config p/secrets --config p/javascript --config p/dockerfile " +
+                            "--exclude 'bootstrap*' --exclude 'jquery*' --exclude 'popper*' --exclude 'target' --exclude 'node_modules' --exclude 'coverage' --exclude 'mvnw' --exclude 'reportes' " +
+                            "--json --output ${env.REPORTES}/semgrep.json --sarif-output=${env.REPORTES}/semgrep.sarif --text-output=${env.REPORTES}/semgrep.txt")
+                        script {
+                            def r = readJSON file: "${env.REPORTES}/semgrep.json"
+                            int errores = r.results.count { it.extra.severity == 'ERROR' }
+                            echo "Semgrep: ${r.results.size()} hallazgos (${errores} de severidad ERROR)"
+                            if (errores > 0) { unstable("Semgrep encontro ${errores} hallazgos de severidad ERROR") }
+                        }
+                    }
+                }
+                stage('Dependencias y configuracion (Trivy)') {
+                    steps {
+                        enContenedor('aquasec/trivy:0.58.1',
+                            "fs --no-progress --include-dev-deps --scanners vuln,secret,misconfig --skip-dirs target --skip-dirs pruebas-js/node_modules --skip-dirs pruebas-js/coverage --skip-dirs reportes " +
+                            "--format table --output ${env.REPORTES}/trivy.txt .", '-v trivy-cache:/root/.cache')
+                        enContenedor('aquasec/trivy:0.58.1',
+                            "fs --no-progress --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 --skip-dirs target --skip-dirs pruebas-js/node_modules --skip-dirs reportes .",
+                            '-v trivy-cache:/root/.cache')
+                    }
+                }
+            }
+        }
+
+        stage('Disparar despliegue (job del backend)') {
+            when { expression { params.DESPLEGAR } }
+            steps {
+                build job: env.JOB_DESPLIEGUE, wait: true, propagate: true, parameters: [
+                    string(name: 'IAC_ACCION', value: 'ninguna'),
+                    booleanParam(name: 'SOLO_DESPLIEGUE', value: true),
+                    booleanParam(name: 'DESPLEGAR', value: true),
+                    string(name: 'CLIENTE_COMMIT', value: env.GIT_COMMIT)
+                ]
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: "${env.REPORTES}/**", allowEmptyArchive: true, fingerprint: true
+        }
+    }
+}
