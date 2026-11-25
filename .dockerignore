@@ -1,0 +1,10 @@
+target/
+pruebas-js/
+reportes/
+*.md
+Jenkinsfile*
+pom.original.xml
+trivy-*
+.github/
+.idea/
+.vscode/
