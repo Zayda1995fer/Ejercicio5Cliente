@@ -54,6 +54,12 @@ public class GestorController {
 		return headers;
 	}
 
+	// Reenvia solo el estado y el cuerpo de la API: sus cabeceras (Transfer-Encoding: chunked,
+	// las del proxy de Render/Cloudflare) chocaban con las del Cliente y Render respondia 502
+	private static <T> ResponseEntity<T> soloCuerpo(ResponseEntity<T> respuesta) {
+		return ResponseEntity.status(respuesta.getStatusCode()).body(respuesta.getBody());
+	}
+
 	@GetMapping("/")
 	public String getHome() {
 		return "home";
@@ -139,7 +145,7 @@ public class GestorController {
 
 	@PostMapping("/verificarLogin")
 	public ResponseEntity<Usuario> verificarUsuario(@RequestBody Usuario paramUser) {
-		return template.postForEntity(apiUrl + "/getUsuarioLogin", paramUser, Usuario.class);
+		return soloCuerpo(template.postForEntity(apiUrl + "/getUsuarioLogin", paramUser, Usuario.class));
 	}
 
 	@PostMapping("/consultarUsuarios")
@@ -230,12 +236,12 @@ public class GestorController {
 
 	@PostMapping("/verificarTarea")
 	public ResponseEntity<Integer> verificarTarea(@RequestBody Tareas paramName) {
-		return template.postForEntity(apiUrl + "/addTareas", paramName, Integer.class);
+		return soloCuerpo(template.postForEntity(apiUrl + "/addTareas", paramName, Integer.class));
 	}
 
 	@PostMapping("/cambiosTareas")
 	public ResponseEntity<Integer> cambiosTareas(@RequestBody Tareas paramDatos) {
-		return template.postForEntity(apiUrl + "/addTareas", paramDatos, Integer.class);
+		return soloCuerpo(template.postForEntity(apiUrl + "/addTareas", paramDatos, Integer.class));
 	}
 
 	@PostMapping("/consultarTareas")
